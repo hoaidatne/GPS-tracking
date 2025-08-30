@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Bản đồ định vị xe</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+  <style>
+    body {
+      margin: 0;
+      background-color: white;
+      font-family: Arial, sans-serif;
+      text-align: center;
+    }
+
+    header {
+      background-color: #2c3e50;
+      color: white;
+      padding: 12px 0;
+      font-size: 20px;
+      font-weight: bold;
+    }
+
+    #sub-header {
+      font-size: 16px;
+      color: #2c3e50;
+      margin-top: 8px;
+    }
+
+    #map-container {
+      margin: 20px auto 10px auto;
+      width: 1000px;
+      height: 500px;
+      border: 2px solid #2c3e50;
+      border-radius: 10px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    #map {
+      width: 100%;
+      height: 100%;
+    }
+
+    #info {
+      font-size: 16px;
+      margin: 10px auto 20px;
+      color: #333;
+    }
+  </style>
+</head>
+<body>
+
+  <header>🚘 Bản đồ định vị xe</header>
+
+  <!-- Thêm thông tin phụ -->
+  <div id="sub-header">
+    📍 Location: Ho Chi Minh City | 🗓 Date: <span id="date"></span> | ⏰ Time: <span id="time"></span>
+  </div>
+
+  <div id="map-container">
+    <div id="map"></div>
+  </div>
+
+  <div id="info">Tọa độ: Đang tải...</div>
+
+  <!-- Nút tắt mở theo dõi hành trình -->
+  <div>
+    <button id="toggleTrackingBtn" style="padding:8px 20px;font-size:16px;cursor:pointer;">Tắt theo dõi hành trình</button>
+  </div>
+
+  <!-- Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <script>
+  // Firebase config
+  const firebaseConfig = {
+    apiKey: "AIzaSyCpRu-MNA68-dTatOHjmvEPXx74ehzi8-Y",
+    authDomain: "doan1-99d62.firebaseapp.com",
+    databaseURL: "https://doan1-99d62-default-rtdb.firebaseio.com",
+    projectId: "doan1-99d62",
+    storageBucket: "doan1-99d62.appspot.com",
+    messagingSenderId: "404349532851",
+    appId: "1:404349532851:web:e13eca2d8598acb83c4ec6",
+    measurementId: "G-8J4SR5XNCP"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const database = firebase.database();
+
+  // Khởi tạo bản đồ
+  const map = L.map('map').setView([10.762622, 106.660172], 17);
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap'
+  }).addTo(map);
+
+  let trackCoords = [];
+  let trackLine = null;
+  let passedMarkers = [];
+
+  const carIcon = L.icon({
+    iconUrl: "car.png",
+    iconSize: [40, 40],
+    iconAnchor: [20, 40]
+  });
+
+  const passedIcon = L.icon({
+    iconUrl: "marker.png",
+    iconSize: [5, 5],
+    iconAnchor: [1, 1]
+  });
+
+  // Marker xe luôn nằm trên các marker khác
+  const marker = L.marker([0, 0], { icon: carIcon, zIndexOffset: 1000 }).addTo(map);
+
+  let trackingMode = false; // Ban đầu chỉ định vị, không theo dõi hành trình
+  let trackingStartIndex = 0;
+
+  const toggleBtn = document.getElementById("toggleTrackingBtn");
+  toggleBtn.innerText = "Bật theo dõi hành trình"; // Đặt lại text nút khi vào trang
+
+  toggleBtn.onclick = function() {
+    trackingMode = !trackingMode;
+    toggleBtn.innerText = trackingMode ? "Tắt theo dõi hành trình" : "Bật theo dõi hành trình";
+
+    if (trackingMode) {
+      // Khi bật, lưu lại vị trí bắt đầu (là điểm hiện tại cuối cùng)
+      trackingStartIndex = trackCoords.length > 0 ? trackCoords.length - 1 : 0;
+    } else {
+      // Khi tắt, xóa các marker và đường đi
+      passedMarkers.forEach(m => map.removeLayer(m));
+      passedMarkers = [];
+      if (trackLine) {
+        map.removeLayer(trackLine);
+        trackLine = null;
+      }
+    }
+  };
+
+  database.ref("gps").on("value", (snapshot) => {
+    const data = snapshot.val();
+    if (!data) return;
+
+    trackCoords = [];
+
+    Object.keys(data).forEach((key) => {
+      const point = data[key];
+      if (point.latitude && point.longitude) {
+        trackCoords.push([point.latitude, point.longitude]);
+      }
+    });
+
+    // Luôn cập nhật marker xe tới điểm mới nhất
+    const last = trackCoords[trackCoords.length - 1];
+    if (last) {
+      marker.setLatLng(last);
+      map.panTo(last);
+    }
+
+    if (trackingMode) {
+      // Xóa các marker cũ
+      passedMarkers.forEach(m => map.removeLayer(m));
+      passedMarkers = [];
+
+      // Chỉ đánh dấu các điểm đã đi qua kể từ khi bật theo dõi
+      for (let i = trackingStartIndex; i < trackCoords.length - 1; i++) {
+        const m = L.marker(trackCoords[i], { icon: passedIcon }).addTo(map);
+        passedMarkers.push(m);
+      }
+
+      // Vẽ đường đi màu xanh nhạt từ lúc bật
+      const trackingCoords = trackCoords.slice(trackingStartIndex);
+      if (trackLine) {
+        trackLine.setLatLngs(trackingCoords);
+        trackLine.setStyle({ color: '#4fc3f7' });
+      } else {
+        trackLine = L.polyline(trackingCoords, { color: '#4fc3f7' }).addTo(map);
+      }
+    } else {
+      // Nếu không theo dõi hành trình, xóa marker đã đi qua và đường đi
+      passedMarkers.forEach(m => map.removeLayer(m));
+      passedMarkers = [];
+      if (trackLine) {
+        map.removeLayer(trackLine);
+        trackLine = null;
+      }
+    }
+
+    document.getElementById("info").innerText = `Tổng số điểm đã lưu: ${trackCoords.length}`;
+  });
+
+  // Cập nhật ngày giờ
+  function updateDateTime() {
+    const now = new Date();
+    const dateStr = now.toLocaleDateString('vi-VN');
+    const timeStr = now.toLocaleTimeString('vi-VN');
+    document.getElementById("date").innerText = dateStr;
+    document.getElementById("time").innerText = timeStr;
+  }
+  setInterval(updateDateTime, 1000);
+  updateDateTime();
+  </script>
+</body>
+</html>
